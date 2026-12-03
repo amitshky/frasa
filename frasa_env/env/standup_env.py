@@ -30,20 +30,28 @@ class StandupEnv(gymnasium.Env):
             # [elbow, shoulder_pitch, hip_pitch, knee, ankle_pitch, IMU_pitch]
             # "desired_state": np.deg2rad([-49.5, 19.5, -52, 79, -36.5, 8.5]),
             "desired_state": [
-                # r_sho_pitch,  l_sho_pitch
-                0.08552,        -0.08727,
-                #  r_sho_roll,  l_sho_roll
-                -0.79587,       0.79258,
-                # r_el,         l_el
-                0.78889,        -0.79258,
-                # r_hip_pitch,  l_hip_pitch
-                0.55502,        -0.55502,
-                # r_knee,       l_knee,
-                -1.05765,       1.06465,
-                # r_ank_pitch,  l_ank_pitch
-                -0.64027,       0.63852,
-                # IMU pitch
-                0.14
+                # r_sho_pitch, l_sho_pitch
+                0.08552, -0.08727,
+                # r_sho_roll, l_sho_roll
+                -0.79587, 0.79258,
+                # r_el, l_el
+                0.78889, -0.79258,
+                # r_hip_yaw, l_hip_yaw
+                0.0, 0.0,
+                # r_hip_roll, l_hip_roll
+                0.04363, -0.03840,
+                # r_hip_pitch, l_hip_pitch
+                0.55502, -0.55502,
+                # r_knee, l_knee
+                -1.05765, 1.06465,
+                # r_ank_pitch, l_ank_pitch
+                -0.64027, 0.63852,
+                # r_ank_roll, l_ank_roll
+                0.04014, -0.04189,
+                # head_pan, head_tilt
+                0.04363, 0.0,
+                # IMU roll, pitch, yaw
+                0.0, 0.14, 0.0
             ],
             # Probability of seeding the robot in finale position
             "reset_final_p": 0.1,
@@ -85,12 +93,20 @@ class StandupEnv(gymnasium.Env):
             "l_sho_roll",
             "r_el",
             "l_el",
+            "r_hip_yaw",
+            "l_hip_yaw",
+            "r_hip_roll",
+            "l_hip_roll",
             "r_hip_pitch",
             "l_hip_pitch",
             "r_knee",
             "l_knee",
             "r_ank_pitch",
             "l_ank_pitch",
+            "r_ank_roll",
+            "l_ank_roll",
+            "head_pan",
+            "head_tilt",
         ]
         # check if joint and actuators exist
         # WARNING: the names of the joints and actutors should be the same
@@ -161,7 +177,7 @@ class StandupEnv(gymnasium.Env):
                     # Torso orientation
                     *(-np.pi * np.ones(orientation_size)),
                     # Angular velocity x, y, z
-                    *(-10 * np.ones(3)),
+                    *(-10 * np.ones(orientation_size)),
                     # Previous actions
                     *(
                         list(self.action_space.low)
@@ -181,7 +197,7 @@ class StandupEnv(gymnasium.Env):
                     # Torso orientation
                     *(np.pi * np.ones(orientation_size)),
                     # Angular velocity x, y, z
-                    *(10 * np.ones(3)),
+                    *(10 * np.ones(orientation_size)),
                     # Previous actions
                     *(
                         list(self.action_space.high)
@@ -340,8 +356,12 @@ class StandupEnv(gymnasium.Env):
             q = [self.sim.get_q(f"{dof}") for dof in self.dofs]
             self.q_history.append(q)
 
-            self.orientation_history.append(self.get_orientation())
-            self.d_orientation_history.append(self.sim.get_gyro().copy())
+            orientation = self.get_orientation()
+            self.orientation_history.append(orientation)
+            if len(orientation) == 3:
+                self.d_orientation_history.append(self.sim.get_gyro().copy())
+            else:
+                self.d_orientation_history.append(self.sim.get_gyro()[1])
 
             if self.render_mode == "human":
                 self.sim.render(self.options["render_realtime"])
