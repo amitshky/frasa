@@ -9,3 +9,5 @@ data/
 
 .tmuxinit
 MUJOCO_LOG.TXT
+
+session.vim
