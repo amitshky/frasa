@@ -29,20 +29,21 @@ class StandupEnv(gymnasium.Env):
             # Target robot state (q_motors, tilt) [rad^6]
             # [elbow, shoulder_pitch, hip_pitch, knee, ankle_pitch, IMU_pitch]
             # "desired_state": np.deg2rad([-49.5, 19.5, -52, 79, -36.5, 8.5]),
-            #
             "desired_state": [
-                # r_sho_pitch, l_sho_pitch, r_sho_roll, l_sho_roll, r_el, l_el
-                # r_hip_yaw, l_hip_yaw, r_hip_roll, l_hip_roll, r_hip_pitch, l_hip_pitch
-                # r_knee, l_knee, r_ank_pitch, l_ank_pitch, r_ank_roll, l_ank_roll
-                # head_pan, head_tilt
-                # IMU roll, IMU pitch, IMU yaw
-
-                0.08552, -0.08727, -0.79587, 0.79258, 0.78889, -0.79258,
-                0.0, 0.0, 0.04363, -0.03840, 0.55502, -0.55502,
-                -1.05765, 1.06465, -0.64027, 0.63852, 0.04014, -0.04189,
-                0.04363, 0.0,
-
-                0.0, 0.14, 0.0
+                # r_sho_pitch,  l_sho_pitch
+                0.08552,        -0.08727,
+                #  r_sho_roll,  l_sho_roll
+                -0.79587,       0.79258,
+                # r_el,         l_el
+                0.78889,        -0.79258,
+                # r_hip_pitch,  l_hip_pitch
+                0.55502,        -0.55502,
+                # r_knee,       l_knee,
+                -1.05765,       1.06465,
+                # r_ank_pitch,  l_ank_pitch
+                -0.64027,       0.63852,
+                # IMU pitch
+                0.14
             ],
             # Probability of seeding the robot in finale position
             "reset_final_p": 0.1,
@@ -84,20 +85,12 @@ class StandupEnv(gymnasium.Env):
             "l_sho_roll",
             "r_el",
             "l_el",
-            "r_hip_yaw",
-            "l_hip_yaw",
-            "r_hip_roll",
-            "l_hip_roll",
             "r_hip_pitch",
             "l_hip_pitch",
             "r_knee",
             "l_knee",
             "r_ank_pitch",
             "l_ank_pitch",
-            "r_ank_roll",
-            "l_ank_roll",
-            "head_pan",
-            "head_tilt",
         ]
         # check if joint and actuators exist
         # WARNING: the names of the joints and actutors should be the same
@@ -147,40 +140,53 @@ class StandupEnv(gymnasium.Env):
         else:
             raise ValueError(f"Unknown control type: {self.options['control']}")
 
+        orientation_size = len(
+            self.options["desired_state"][len(self.dofs):]
+        )
+        if orientation_size not in (1, 3):
+            raise ValueError(
+                "'desired_state' must contain either 1 or 3 orientation values"
+            )
         # Observation: joint positions, joint velocities, controls,
-        # IMU roll/pitch/yaw, angular velocity x/y/z, previous actions
+        #      IMU roll/pitch/yaw, angular velocity x/y/z, previous actions
         self.observation_space = spaces.Box(
-            np.array(
+            low=np.array(
                 [
-                    # Joint positions (20)
+                    # Joint positions
                     *(-np.pi * np.ones(len(self.dofs))),
-                    # Joint velocities (20)
+                    # Joint velocities
                     *(-10 * np.ones(len(self.dofs))),
-                    # Controls (20)
+                    # Controls
                     *self.range_low,
-                    # IMU roll, pitch, yaw (3)
-                    -np.pi, -np.pi, -np.pi,
-                    # Angular velocity x, y, z (3)
-                    -10, -10, -10,
+                    # Torso orientation
+                    *(-np.pi * np.ones(orientation_size)),
+                    # Angular velocity x, y, z
+                    *(-10 * np.ones(3)),
                     # Previous actions
-                    *(list(self.action_space.low) * self.options["previous_actions"]),
+                    *(
+                        list(self.action_space.low)
+                        * self.options["previous_actions"]
+                    ),
                 ],
                 dtype=np.float32,
             ),
-            np.array(
+            high=np.array(
                 [
-                    # Joint positions (20)
+                    # Joint positions
                     *(np.pi * np.ones(len(self.dofs))),
-                    # Joint velocities (20)
+                    # Joint velocities
                     *(10 * np.ones(len(self.dofs))),
-                    # Controls (20)
+                    # Controls
                     *self.range_high,
-                    # IMU roll, pitch, yaw (3)
-                    np.pi, np.pi, np.pi,
-                    # Angular velocity x, y, z (3)
-                    10, 10, 10,
+                    # Torso orientation
+                    *(np.pi * np.ones(orientation_size)),
+                    # Angular velocity x, y, z
+                    *(10 * np.ones(3)),
                     # Previous actions
-                    *(list(self.action_space.high) * self.options["previous_actions"]),
+                    *(
+                        list(self.action_space.high)
+                        * self.options["previous_actions"]
+                    ),
                 ],
                 dtype=np.float32,
             ),
@@ -231,15 +237,27 @@ class StandupEnv(gymnasium.Env):
         """
         Returns the torso orientation in the world frame.
 
-        Returns:
-            np.ndarray: [roll, pitch, yaw] in radians.
-        """
-        T_world_torso = self.sim.get_T_world_site("torso")
-        roll, pitch, yaw = tf.euler_from_matrix(
-            T_world_torso, axes="sxyz"
-        )
+        The returned orientation depends on the desired_state format:
+            - 1 orientation value: returns [pitch] (radians).
+            - 3 orientation values: returns [roll, pitch, yaw] (radians).
 
-        return np.array([roll, pitch, yaw])
+        Returns:
+            np.ndarray: Torso orientation in radians.
+        """
+        orientation = self.options["desired_state"][len(self.dofs):]
+        T_world_torso = self.sim.get_T_world_site("torso")
+        if len(orientation) == 3:
+            roll, pitch, yaw = tf.euler_from_matrix(
+                T_world_torso, axes="sxyz"
+            )
+            return np.array([roll, pitch, yaw])
+        elif len(orientation) == 1:
+            R = T_world_torso[:3, :3].flatten()
+            return np.array([-np.arctan2(R[6], R[8])])
+        else:
+            raise ValueError(
+                "desired_state must contain either 1 or 3 orientation values"
+            )
 
     def get_observation(self) -> np.ndarray:
         # Retrieving joints
@@ -253,7 +271,7 @@ class StandupEnv(gymnasium.Env):
         ctrl = np.array(ctrl)
 
         # IMU orientation: roll, pitch, yaw
-        orientation = np.array(self.orientation_history[0])
+        orientation = self.orientation_history[0]
         # Angular velocity: x, y, z
         d_orientation = np.array(self.d_orientation_history[0])
         # gyro = self.sim.get_gyro()
@@ -330,8 +348,16 @@ class StandupEnv(gymnasium.Env):
 
         # Terminating in case of upside down robot
         if self.options["terminate_upside_down"]:
-            roll, pitch, yaw = self.get_orientation()
-            if np.rad2deg(max(abs(roll), abs(pitch))) > 135:
+            orientation = self.get_orientation()
+            if len(orientation) == 3:
+                roll, pitch, yaw = orientation
+                tilt = max(abs(roll), abs(pitch))
+            elif len(orientation) == 1:
+                pitch = orientation[0]
+                tilt = abs(pitch)
+            else:
+                raise ValueError("Expected 1 or 3 orientation values")
+            if np.rad2deg(tilt) > 135:
                 done = True
 
         # Penalizing high gyro
@@ -367,7 +393,7 @@ class StandupEnv(gymnasium.Env):
 
         action_variation = np.abs(action - self.previous_actions[-1])
         self.previous_actions.append(action)
-        self.previous_actions = self.previous_actions[-self.options["previous_actions"] :]
+        self.previous_actions = self.previous_actions[-self.options["previous_actions"]:]
 
         # Penalizing velocities
         if self.options["control"] == "position":
@@ -458,21 +484,14 @@ class StandupEnv(gymnasium.Env):
         initial_q = self.np_random.uniform(low=-np.pi, high=np.pi, size=(len(self.dofs),))
 
         # If target, we will use the q_target
-        # if target:
-        #     initial_q = my_target[: len(self.dofs)]
-        #     offset = self.np_random.uniform(-0.1, 0.1)
-        #     initial_q[2] -= offset
-        #     initial_q[3] += offset * 2
-        #     initial_q[4] -= offset
         if target:
             initial_q = my_target[:len(self.dofs)].copy()
-            offset = self.np_random.uniform(-0.1, 0.1)
-            initial_q[10] -= offset
-            initial_q[11] += offset
-            initial_q[12] += 2 * offset
-            initial_q[13] -= 2 * offset
-            initial_q[14] -= offset
-            initial_q[15] += offset
+            offsets = self.np_random.uniform(
+                low=-0.1,
+                high=0.1,
+                size=len(self.dofs),
+            )
+            initial_q += offsets
 
         initial_q = np.clip(initial_q, self.range_low, self.range_high)
 
@@ -482,13 +501,21 @@ class StandupEnv(gymnasium.Env):
 
         # Initial torso orientation
         if target:
-            initial_roll = my_target[-3]
-            initial_pitch = my_target[-2]
-            initial_yaw = my_target[-1]
+            orientation = my_target[len(self.dofs):]
+            if len(orientation) == 3:
+                initial_roll, initial_pitch, initial_yaw = orientation
+            elif len(orientation) == 1:
+                initial_roll = 0.0
+                initial_pitch = orientation[0]
+                initial_yaw = 0.0
+            else:
+                raise ValueError(
+                    "'desired_state' must contain either 1 or 3 orientation values"
+                )
         else:
-            initial_roll = 0.0
+            initial_roll = self.np_random.uniform(-np.pi / 2, np.pi / 2)
             initial_pitch = self.np_random.uniform(-np.pi / 2, np.pi / 2)
-            initial_yaw = 0.0
+            initial_yaw = self.np_random.uniform(-np.pi / 2, np.pi / 2)
         T_world_trunk = tf.euler_matrix(
             initial_roll,
             initial_pitch,
@@ -534,8 +561,8 @@ class StandupEnv(gymnasium.Env):
         self.sim.reset_render()
 
         # Taking arms a little bit inside
-        self.sim.set_control("l_sho_roll", -np.deg2rad(5))
-        self.sim.set_control("r_sho_roll", np.deg2rad(5))
+        # self.sim.set_control("l_sho_roll", -np.deg2rad(5))
+        # self.sim.set_control("r_sho_roll", np.deg2rad(5))
 
         # Initializing the history
         q = [self.sim.get_q(f"{dof}") for dof in self.dofs]
