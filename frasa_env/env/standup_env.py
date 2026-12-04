@@ -30,18 +30,18 @@ class StandupEnv(gymnasium.Env):
             # [elbow, shoulder_pitch, hip_pitch, knee, ankle_pitch, IMU_pitch]
             # "desired_state": np.deg2rad([-49.5, 19.5, -52, 79, -36.5, 8.5]),
             "desired_state": [
-                # r_sho_pitch,  l_sho_pitch
-                0.08552,        -0.08727,
-                #  r_sho_roll,  l_sho_roll
-                -0.79587,       0.79258,
-                # r_el,         l_el
-                0.78889,        -0.79258,
-                # r_hip_pitch,  l_hip_pitch
-                0.55502,        -0.55502,
-                # r_knee,       l_knee,
-                -1.05765,       1.06465,
-                # r_ank_pitch,  l_ank_pitch
-                -0.64027,       0.63852,
+                # sho_pitch
+                0.08552,
+                # sho_roll
+                0.79587,
+                # el,
+                0.78889,
+                # hip_pitch
+                0.55502,
+                # knee
+                1.05765,
+                # ank_pitch
+                0.64027,
                 # IMU pitch
                 0.14
             ],
@@ -79,36 +79,38 @@ class StandupEnv(gymnasium.Env):
         # Degrees of freedom involved
         # self.dofs = ["elbow", "shoulder_pitch", "hip_pitch", "knee", "ankle_pitch"]
         self.dofs = [
-            "r_sho_pitch",
-            "l_sho_pitch",
-            "r_sho_roll",
-            "l_sho_roll",
-            "r_el",
-            "l_el",
-            "r_hip_pitch",
-            "l_hip_pitch",
-            "r_knee",
-            "l_knee",
-            "r_ank_pitch",
-            "l_ank_pitch",
+            "sho_pitch",
+            "sho_roll",
+            "el",
+            "hip_pitch",
+            "knee",
+            "ank_pitch",
         ]
         # check if joint and actuators exist
         # WARNING: the names of the joints and actutors should be the same
         for dof in self.dofs:
-            actuator_id = self.sim.get_actuator_index(dof)
+            actuator_id = self.sim.get_actuator_index(f"l_{dof}")
             if actuator_id < 0:
-                raise ValueError(f"Missing OP3 actuator: {dof}")
-            joint_id = self.sim.get_joint_index(dof)
+                raise ValueError(f"Missing OP3 actuator: l_{dof}")
+            actuator_id = self.sim.get_actuator_index(f"r_{dof}")
+            if actuator_id < 0:
+                raise ValueError(f"Missing OP3 actuator: r_{dof}")
+            joint_id = self.sim.get_joint_index(f"l_{dof}")
             if joint_id < 0:
-                raise ValueError(f"Missing OP3 joint: {dof}")
+                raise ValueError(f"Missing OP3 joint: l_{dof}")
+            joint_id = self.sim.get_joint_index(f"r_{dof}")
+            if joint_id < 0:
+                raise ValueError(f"Missing OP3 joint: r_{dof}")
 
         # Pre-fetching indexes and sites for faster evaluation
         self.trunk_site = self.sim.data.site("torso")
         self.ranges = []
-        self.actuators_indexes = []
+        self.left_actuators_indexes = []
+        self.right_actuators_indexes = []
         for dof in self.dofs:
-            self.ranges.append(self.sim.model.actuator(f"{dof}").ctrlrange)
-            self.actuators_indexes.append(self.sim.get_actuator_index(f"{dof}"))
+            self.ranges.append(self.sim.model.actuator(f"l_{dof}").ctrlrange)
+            self.left_actuators_indexes.append(self.sim.get_actuator_index(f"r_{dof}"))
+            self.right_actuators_indexes.append(self.sim.get_actuator_index(f"l_{dof}"))
         self.range_low = np.array([], dtype=np.float32)
         self.range_high = np.array([], dtype=np.float32)
         for r in self.ranges:
@@ -147,6 +149,7 @@ class StandupEnv(gymnasium.Env):
             raise ValueError(
                 "'desired_state' must contain either 1 or 3 orientation values"
             )
+
         # Observation: joint positions, joint velocities, controls,
         #      IMU roll/pitch/yaw, angular velocity x/y/z, previous actions
         self.observation_space = spaces.Box(
@@ -160,8 +163,8 @@ class StandupEnv(gymnasium.Env):
                     *self.range_low,
                     # Torso orientation
                     *(-np.pi * np.ones(orientation_size)),
-                    # Angular velocity x, y, z
-                    *(-10 * np.ones(3)),
+                    # Angular velocity
+                    *(-10 * np.ones(orientation_size)),
                     # Previous actions
                     *(
                         list(self.action_space.low)
@@ -180,8 +183,8 @@ class StandupEnv(gymnasium.Env):
                     *self.range_high,
                     # Torso orientation
                     *(np.pi * np.ones(orientation_size)),
-                    # Angular velocity x, y, z
-                    *(10 * np.ones(3)),
+                    # Angular velocity
+                    *(10 * np.ones(orientation_size)),
                     # Previous actions
                     *(
                         list(self.action_space.high)
@@ -228,10 +231,12 @@ class StandupEnv(gymnasium.Env):
                             "standup_initial_configurations.pkl")
 
     def apply_control(self, q: np.ndarray, reset: bool = False) -> None:
-        self.sim.data.ctrl[self.actuators_indexes] = q
+        self.sim.data.ctrl[self.left_actuators_indexes] = q
+        self.sim.data.ctrl[self.right_actuators_indexes] = q
         if reset:
             for k, dof in enumerate(self.dofs):
-                self.sim.set_control(f"{dof}", q[k], True)
+                self.sim.set_control(f"l_{dof}", q[k], True)
+                self.sim.set_control(f"r_{dof}", q[k], True)
 
     def get_orientation(self):
         """
@@ -267,7 +272,7 @@ class StandupEnv(gymnasium.Env):
         ) / (max(1, self.q_history_size - 1) * self.sim.dt)
 
         # Current control
-        ctrl = [self.sim.get_control(f"{dof}") for dof in self.dofs]
+        ctrl = [self.sim.get_control(f"l_{dof}") for dof in self.dofs]
         ctrl = np.array(ctrl)
 
         # IMU orientation: roll, pitch, yaw
@@ -293,7 +298,7 @@ class StandupEnv(gymnasium.Env):
         action = np.array(action)
 
         # Current control
-        start_ctrl = [self.sim.get_control(f"{dof}") for dof in self.dofs]
+        start_ctrl = [self.sim.get_control(f"l_{dof}") for dof in self.dofs]
 
         # Applying the action
         if self.options["control"] == "position":
@@ -304,7 +309,7 @@ class StandupEnv(gymnasium.Env):
             target_ctrl_unclipped = start_ctrl + action * self.options["dt"]
         elif self.options["control"] == "error":
             # Action is an error w.r.t the read configuration
-            start_q = [self.sim.get_q(f"{dof}") for dof in self.dofs]
+            start_q = [self.sim.get_q(f"l_{dof}") for dof in self.dofs]
             target_ctrl_unclipped = np.array(start_q) + action
 
         # Limiting the control
@@ -337,11 +342,15 @@ class StandupEnv(gymnasium.Env):
                     shock = True
                 self.centroidal_force = centroidal_force
 
-            q = [self.sim.get_q(f"{dof}") for dof in self.dofs]
+            q = [self.sim.get_q(f"l_{dof}") for dof in self.dofs]
             self.q_history.append(q)
 
-            self.orientation_history.append(self.get_orientation())
-            self.d_orientation_history.append(self.sim.get_gyro().copy())
+            orientation = self.get_orientation()
+            self.orientation_history.append(orientation)
+            if len(orientation) == 3:
+                self.d_orientation_history.append(self.sim.get_gyro().copy())
+            else:
+                self.d_orientation_history.append(np.atleast_1d(self.sim.get_gyro()[1]))
 
             if self.render_mode == "human":
                 self.sim.render(self.options["render_realtime"])
@@ -486,12 +495,12 @@ class StandupEnv(gymnasium.Env):
         # If target, we will use the q_target
         if target:
             initial_q = my_target[:len(self.dofs)].copy()
-            offsets = self.np_random.uniform(
-                low=-0.1,
-                high=0.1,
-                size=len(self.dofs),
-            )
-            initial_q += offsets
+            # offsets = self.np_random.uniform(
+            #     low=-0.1,
+            #     high=0.1,
+            #     size=len(self.dofs),
+            # )
+            # initial_q += offsets
 
         initial_q = np.clip(initial_q, self.range_low, self.range_high)
 
@@ -522,7 +531,7 @@ class StandupEnv(gymnasium.Env):
             initial_yaw,
             axes="sxyz",
         )
-        T_world_trunk[:3, 3] = [0, 0, 0.4]
+        T_world_trunk[:3, 3] = [0, 0, 0.6]
         self.sim.set_T_world_site("torso", T_world_trunk)
 
         # Wait for the robot to stabilize
@@ -565,7 +574,7 @@ class StandupEnv(gymnasium.Env):
         # self.sim.set_control("r_sho_roll", np.deg2rad(5))
 
         # Initializing the history
-        q = [self.sim.get_q(f"{dof}") for dof in self.dofs]
+        q = [self.sim.get_q(f"l_{dof}") for dof in self.dofs]
         self.q_history = [q] * self.q_history_size
 
         # Initializing the orientation history: roll, pitch, yaw
@@ -574,8 +583,12 @@ class StandupEnv(gymnasium.Env):
             initial_orientation.copy()
             for _ in range(self.orientation_history_size)
         ]
-        # Initializing angular velocity history: x, y, z
-        initial_gyro = self.sim.get_gyro().copy()
+        # Initializing angular velocity history
+        gyro = self.sim.get_gyro()
+        if len(initial_orientation) == 3:
+            initial_gyro = gyro.copy()
+        else:
+            initial_gyro = np.array([gyro[1]])
         self.d_orientation_history = [
             initial_gyro.copy()
             for _ in range(self.d_orientation_history_size)
