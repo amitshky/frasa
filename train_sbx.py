@@ -8,6 +8,7 @@ import rl_zoo3.train
 from rl_zoo3.train import train
 from sbx import DDPG, DQN, PPO, SAC, TD3, TQC, CrossQ
 from rl_zoo3.exp_manager import ExperimentManager
+from stable_baselines3.common.logger import configure
 
 import frasa_env
 
@@ -106,6 +107,13 @@ original_learn = ExperimentManager.learn
 
 
 def learn_with_reward_plot(self, model):
+    # Enable CSV and terminal logging
+    new_logger = configure(
+        str(self.save_path),
+        ["stdout", "csv", "json"]
+    )
+    model.set_logger(new_logger)
+
     try:
         return original_learn(self, model)
     finally:
