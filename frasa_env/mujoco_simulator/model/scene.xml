@@ -1,4 +1,4 @@
-<mujoco model="rhoban">
+<mujoco model="getting_up">
 	<include file="./op3_menagerie_simplified.xml"/>
 
 	<visual>
