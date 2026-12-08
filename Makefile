@@ -28,6 +28,7 @@ commit-checks: format mypy lint
 init_poses:
 	python standup_generate_initial.py
 
+id ?= 0
 run:
 	python enjoy_sbx.py \
 		--algo crossq \
@@ -35,7 +36,7 @@ run:
 		--gym-packages frasa_env \
 		--folder logs/ \
 		--load-best \
-		--exp-id 0
+		--exp-id $(id)
 
 train:
 	python train_sbx.py \

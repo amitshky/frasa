@@ -70,6 +70,11 @@ class StandupEnv(gymnasium.Env):
             "dtilt_delay": 0.050,
             # Previous actions
             "previous_actions": 1,
+            # Additional stand-up reward settings
+            "target_torso_height": 0.34,  # meters
+            "torso_height_scale": 0.05,   # metres; tolerance around target height
+            "angular_velocity_weight": 0.05,
+            "angular_velocity_scale": 2.0,  # rad/s
         }
         self.options.update(options or {})
 
@@ -312,12 +317,56 @@ class StandupEnv(gymnasium.Env):
         # Extracting observation
         obs = self.get_observation()
 
+        # Original joint pose + torso pitch reward
         state_current = [*self.q_history[-1], self.tilt_history[-1]]
-        reward = np.exp(-20 * (np.linalg.norm(np.array(state_current) - np.array(self.options["desired_state"])) ** 2))
+        pose_error = np.linalg.norm(
+            np.array(state_current) - np.array(self.options["desired_state"])
+        )
+        pose_reward = np.exp(-20.0 * pose_error**2)
+
+        # Torso height reward
+        # World-frame Z coordinate of the torso site
+        torso_height = float(self.trunk_site.xpos[2])
+        target_height = self.options["target_torso_height"]
+        height_scale = self.options["torso_height_scale"]
+        height_error = (torso_height - target_height) / height_scale
+        height_reward = np.exp(-0.5 * height_error**2)
+
+        # Upright orientation reward
+        # Rotation matrix of the torso site, expressed in world coordinates
+        R_torso = self.trunk_site.xmat.reshape(3, 3)
+        local_z = R_torso[:, 2]
+        world_z = np.array([0.0, 0.0, 1.0])
+        # Dot product between the torso's local Z axis and world Z axis.
+        #  1 = upright
+        #  0 = sideways
+        # -1 = upside down
+        upright_dot = np.dot(local_z, world_z)
+        upright_dot = float(np.clip(upright_dot, -1.0, 1.0))
+        # Zero reward when horizontal or upside down.
+        # Reward increases non-linearly as the torso approaches upright.
+        # Map to [0, 1]
+        upright_reward = max(0.0, upright_dot) ** 4
+
+        # Angular velocity penalty
+        gyro = np.asarray(self.sim.get_gyro(), dtype=np.float32)
+        angular_velocity = np.linalg.norm(gyro)
+        angular_velocity_penalty = (
+            self.options["angular_velocity_weight"]
+            * (angular_velocity / self.options["angular_velocity_scale"])**2
+        )
+
+        # 5. Combine rewards
+        reward = (
+            pose_reward
+            + height_reward
+            + upright_reward
+            - angular_velocity_penalty
+        )
 
         action_variation = np.abs(action - self.previous_actions[-1])
         self.previous_actions.append(action)
-        self.previous_actions = self.previous_actions[-self.options["previous_actions"] :]
+        self.previous_actions = self.previous_actions[-self.options["previous_actions"]:]
 
         # Penalizing velocities
         if self.options["control"] == "position":
